@@ -282,7 +282,9 @@ function buildInvoice(customerId, ym) {
 function delivTotal(d) { return taxCalc([d.lines], 'delivery').total; }
 function staffAllChecked(checks) { const st = S().staff.filter(Boolean); return st.length > 0 && st.every(n => checks && checks[n]); }
 function fillTpl(t, v) { return String(t || '').replace(/\{(.+?)\}/g, (m, k) => (k in v ? v[k] : m)); }
-function atena(c) { return c ? `${c.name} 御中` + (c.person ? `\n${c.person} 様` : '') : ''; }
+// 宛名の敬称：お店は「御中」、個人のお客様（取引先で「お店」でない人）は「様」
+function honor(c) { return c && c.shop === false ? '様' : '御中'; }
+function atena(c) { return c ? `${c.name} ${honor(c)}` + (c.person ? `\n${c.person} 様` : '') : ''; }
 
 /* ---------- データの読み書き（お試し版／本番） ---------- */
 async function api(action, payload) {
@@ -1126,7 +1128,7 @@ function invoiceHTML(inv, issueDate) {
   <div style="text-align:center;font-size:22px;font-weight:bold;letter-spacing:10px;margin-bottom:14px">請求書</div>
   <table style="width:100%;border-collapse:collapse"><tr>
     <td style="vertical-align:top;width:55%">
-      <div style="font-size:17px;font-weight:bold;border-bottom:1.5px solid #333;padding-bottom:2px;display:inline-block;min-width:240px">${esc(c.name)}　御中</div>
+      <div style="font-size:17px;font-weight:bold;border-bottom:1.5px solid #333;padding-bottom:2px;display:inline-block;min-width:240px">${esc(c.name)}　${honor(c)}</div>
       ${c.person ? `<div style="margin-top:4px">ご担当：${esc(c.person)} 様</div>` : ''}
       <div style="margin-top:14px;font-weight:bold;border-bottom:1px solid #333;display:inline-block;min-width:240px">件名：ご請求書　${ymLabel(inv.ym)}</div>
       <div style="font-size:11px;margin-top:3px">下記の通り、ご請求申し上げます。</div>
