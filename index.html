@@ -13,18 +13,18 @@
 :root{
   --bg:#f3f3f1; --card:#ffffff; --ink:#1f1b1d; --sub:#6b6467; --line:#e2dfe0; --muted:#ecebea;
   --wine:#6e1830; --wineSoft:#f4e4e8; --onWine:#ffffff;
-  --ok:#2f6b34; --okSoft:#e3f0e2; --warn:#965f00; --warnSoft:#fbefd6; --bad:#a3262a; --badSoft:#f9e1e1;
+  --ok:#2f6b34; --okSoft:#e3f0e2; --warn:#965f00; --warnSoft:#fbefd6; --bad:#a3262a; --badSoft:#f9e1e1; --sent:#1f5fa8; --onSent:#ffffff;
   --display:"Shippori Mincho","Hiragino Mincho ProN","Yu Mincho",serif;
   --body:"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",system-ui,sans-serif;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#161314; --card:#211c1e; --ink:#f0eaec; --sub:#a89fa3; --line:#3a3235; --muted:#2c2528;
   --wine:#e27c95; --wineSoft:#44232d; --onWine:#1b1416;
-  --ok:#8cc98a; --okSoft:#203322; --warn:#e6b35a; --warnSoft:#3b2f1c; --bad:#f08a8a; --badSoft:#45201f; color-scheme:dark}}
+  --ok:#8cc98a; --okSoft:#203322; --warn:#e6b35a; --warnSoft:#3b2f1c; --bad:#f08a8a; --badSoft:#45201f; --sent:#7fb2ec; --onSent:#10161d; color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#161314; --card:#211c1e; --ink:#f0eaec; --sub:#a89fa3; --line:#3a3235; --muted:#2c2528;
   --wine:#e27c95; --wineSoft:#44232d; --onWine:#1b1416;
-  --ok:#8cc98a; --okSoft:#203322; --warn:#e6b35a; --warnSoft:#3b2f1c; --bad:#f08a8a; --badSoft:#45201f; color-scheme:dark}
+  --ok:#8cc98a; --okSoft:#203322; --warn:#e6b35a; --warnSoft:#3b2f1c; --bad:#f08a8a; --badSoft:#45201f; --sent:#7fb2ec; --onSent:#10161d; color-scheme:dark}
 *{box-sizing:border-box}
 html,body{background:var(--bg);color:var(--ink)}
 body{font:15px/1.65 var(--body);padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 96px}
@@ -59,6 +59,7 @@ label.f{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--
 .p-wine{background:var(--wineSoft);color:var(--wine)}
 .p-mute{background:var(--muted);color:var(--sub)}
 .p-bad{background:var(--badSoft);color:var(--bad)}
+.p-sent{background:var(--sent);color:var(--onSent)}
 .ex{font-size:11px;color:var(--sub);border:1px dashed var(--line);border-radius:4px;padding:0 5px}
 /* header */
 .top{position:sticky;top:env(safe-area-inset-top,0px);z-index:10;background:var(--bg);margin-left:calc(-1*max(16px,env(safe-area-inset-left,0px)));margin-right:calc(-1*max(16px,env(safe-area-inset-right,0px)));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));border-bottom:1px solid var(--line)}
@@ -183,7 +184,7 @@ const nowStr = () => { const d = new Date(); return `${ds(d)} ${pad(d.getHours()
 const jd = s => { if (!s) return ''; const [y, m, d] = s.slice(0, 10).split('-').map(Number); return `${m}月${d}日`; };
 const jdy = s => { if (!s) return ''; const [y, m, d] = s.slice(0, 10).split('-').map(Number); return `${y}年${m}月${d}日`; };
 const hm = s => s ? s.slice(11, 16) : '';
-function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 2600); }
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, Math.min(10000, Math.max(2600, t.length * 110))); }
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
 // Excelを読む部品は、使うときだけ読み込む（お客さんの注文画面を軽くするため）
@@ -352,9 +353,21 @@ async function resolveSend(col, id) {
 }
 function upsertLocal(col, item) { const arr = DB[col]; const i = arr.findIndex(x => x.id === item.id); if (i >= 0) arr[i] = item; else arr.push(item); persist(); }
 // メールを送り、同時に「送信済み」などの記録も保存する（after = {col, item}）
+// メールアドレスは複数入れられる（「,」「、」スペース・改行で区切る）
+const MAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+function splitMails(v) { return [...new Set(String(v || '').split(/[,、，;；\s]+/).map(x => x.trim()).filter(Boolean))]; }
+function mailsOk(v) { const a = splitMails(v); return a.length > 0 && a.every(x => MAIL_RE.test(x)); }
+function joinMails(v) { return splitMails(v).join(', '); }
+// 宛先が複数のときは、1通ずつ送る（1通目で「送信済み」を記録。2通目以降は同じ送信IDの枝番で、二重には送らない）
 async function sendMail(m, after, opt) {
-  opt = opt || {}; let item = after ? after.item : null;
-  if (!DEMO) { const j = await api('sendMail', { mail: { ...m, replyTo: S().shop.email, fromName: S().shop.name }, after, sendId: opt.sendId || uid('s'), require: opt.require || null }); item = j.item || item; }
+  opt = opt || {}; let item = after ? after.item : null; const tos = splitMails(m.to); const sid = opt.sendId || uid('s');
+  if (!DEMO) {
+    const j = await api('sendMail', { mail: { ...m, to: tos[0], replyTo: S().shop.email, fromName: S().shop.name }, after, sendId: sid, require: opt.require || null }); item = j.item || item;
+    if (after && item) upsertLocal(after.col, item);
+    const ng = [];
+    for (let i = 1; i < tos.length; i++) { try { await api('sendMail', { mail: { ...m, to: tos[i], replyTo: S().shop.email, fromName: S().shop.name }, after: null, sendId: `${sid}~${i}`, require: null }); } catch (e) { ng.push(tos[i]); } }
+    if (ng.length) throw new Error(`${tos[0]} には送りましたが、${ng.join('、')} には送れていません。もう一度「この内容で送信する」を押すと、送れていない分だけ送ります`);
+  }
   if (after && item) upsertLocal(after.col, item);
   return item;
 }
@@ -467,7 +480,7 @@ function mailPreview(opt) {
   openModal(opt.title || 'メールの確認', `
     <div class="stack">
       ${DEMO ? '<div class="demo" style="margin:0">お試し版なので、実際にはメールは送られません。送られる内容を確認できます。</div>' : ''}
-      <label class="f" for="mp-to">宛先<input id="mp-to" type="email" value="${esc(opt.to || '')}" placeholder="メールアドレスが登録されていません"></label>
+      <label class="f" for="mp-to">宛先<input id="mp-to" type="text" inputmode="email" value="${esc(opt.to || '')}" placeholder="メールアドレスが登録されていません"><span class="tiny sub">複数に送るときは「,」で区切ります</span></label>
       <label class="f" for="mp-sub">件名<input id="mp-sub" value="${esc(opt.subject)}"></label>
       <label class="f" for="mp-body">本文<textarea id="mp-body" style="min-height:280px">${esc(opt.body)}</textarea></label>
       ${opt.attach ? `<div class="small">📎 添付：${esc(opt.attach)}</div>` : ''}
@@ -480,15 +493,15 @@ function mailPreview(opt) {
     if (noTo) $('#mp-to').focus();
     if ($('#mp-skip')) $('#mp-skip').onclick = async () => { $('#mp-skip').disabled = true; try { await opt.onSkip(); closeModal(); render(); toast('メールを送らずに進めました'); } catch (e) { toast('うまくいきませんでした：' + e.message); if ($('#mp-skip')) $('#mp-skip').disabled = false; } };
     $('#mp-send').onclick = async () => {
-      const to = $('#mp-to').value.trim();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) { toast('宛先のメールアドレスを入れてください'); $('#mp-to').focus(); return; }
+      const to = joinMails($('#mp-to').value);
+      if (!mailsOk(to)) { toast('宛先のメールアドレスを確認してください（複数のときは「,」で区切ります）'); $('#mp-to').focus(); return; }
       $('#mp-send').disabled = true; $('#mp-send').textContent = '送信中…';
       try {
         if (opt.before) await opt.before();
         await sendMail({ to, subject: $('#mp-sub').value, body: $('#mp-body').value, ...(opt.extra ? opt.extra() : {}) }, opt.after ? opt.after(to) : null, { sendId, require: opt.require ? opt.require() : null });
       } catch (e) {
         if (/すでに送っていました|メールなしで承り済み」にしていました/.test(e.message)) { closeModal(); render(); toast(e.message); return; }
-        const known = /CONFLICT|ほかの人|宛先|確認がそろって|内容が変わ|送信中|送信済み/.test(e.message);
+        const known = /CONFLICT|ほかの人|宛先|確認がそろって|内容が変わ|送信中|送信済み|送れていない分/.test(e.message);
         toast(known ? '送信しませんでした：' + e.message : '送れたかどうか確認できませんでした。この画面のまま、もう一度「この内容で送信する」を押してください（送れていた場合は送り直しません）');
         const b = $('#mp-send'); if (b) { b.disabled = false; b.textContent = 'この内容で送信する'; } return;
       }
@@ -1162,7 +1175,7 @@ function invoiceHTML(inv, issueDate) {
   </div>`;
 }
 function invoiceDoc(inv, issueDate) { return `<!doctype html><html><head><meta charset="utf-8"><title>請求書</title><style>@page{size:A4;margin:14mm}body{margin:0;zoom:.84;-webkit-print-color-adjust:exact;print-color-adjust:exact;font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo","Noto Sans JP",sans-serif}tr{page-break-inside:avoid;break-inside:avoid}thead{display:table-header-group}</style></head><body>${invoiceHTML(inv, issueDate)}</body></html>`; }
-const IST = { draft: ['未確認', 'p-new'], checked: ['確認済み', 'p-wine'], sent: ['送信済み', 'p-ok'], pdf: ['PDF作成済み', 'p-ok'] };
+const IST = { draft: ['未確認', 'p-new'], checked: ['確認済み', 'p-wine'], sent: ['✓ 送信済み', 'p-sent'], pdf: ['PDF作成済み', 'p-ok'] };
 function vInvoices(el) {
   const r = periodRange(CUR_YM);
   const ids = [...new Set([...DB.deliveries.filter(d => delYM(d) === CUR_YM).map(d => d.customerId), ...DB.invoices.filter(i => i.ym === CUR_YM && (i.status === 'sent' || i.status === 'pdf')).map(i => i.customerId)])]; // 送った請求書は、納品が動いても一覧から消さない
@@ -1260,9 +1273,10 @@ function bulkSend(list) {
       try {
         await sendMail({ to: inv.c.email, subject: fillTpl(m.invoiceSubject, v), body: fillTpl(m.invoiceBody, v), pdfHtml: invoiceDoc(inv, issue), pdfName: `請求書_${inv.c.name}_${inv.ym}.pdf` },
           { col: 'invoices', item: { ...inv.rec, status: 'sent', sentAt: nowStr(), sentTo: inv.c.email, sentBy: ME, issuedAt: issue, sentFp: invFP(inv) } }, { require: { fp: invFP(inv) }, sendId: `iv_${inv.rec.id}_${inv.rec._rev || 0}` }); ok++;
-      } catch (e) { ng.push(inv.c.name); }
+      } catch (e) { ng.push({ name: inv.c.name, why: e.message }); }
     }
-    toast(`${ok}件送信しました${ng.length ? `。送れなかった：${ng.join('、')}（もう一度お試しください）` : ''}${DEMO ? '（お試し版なので実際には送られていません）' : ''}`);
+    if (ng.length) { setTimeout(() => openModal('送れなかった請求書があります', `<div class="stack"><p>${ok}件は送信しました。次の${ng.length}件は送れていません。</p><div class="small" style="background:var(--badSoft);color:var(--bad);border-radius:8px;padding:8px 11px">${ng.map(x => `・${esc(x.name)}：${esc(x.why)}`).join('<br>')}</div><p class="small">お店を開いて、もう一度「メールで送る」を押してください（送れていた分は送り直しません）。</p></div>`), 50); return; } // 確認ボックスが閉じたあとに出す
+    toast(`${ok}件送信しました${DEMO ? '（お試し版なので実際には送られていません）' : ''}`);
   });
 }
 
@@ -1756,16 +1770,16 @@ function editCustomer(c) {
   openModal(isNew ? '取引先を追加' : '取引先を編集', `<div class="grid2">
     <label class="f" for="ce-name">店名<input id="ce-name" value="${esc(c.name)}"></label>
     <label class="f" for="ce-person">ご担当（請求書に「○○ 様」と入ります）<input id="ce-person" value="${esc(c.person || '')}"></label>
-    <label class="f full" for="ce-email">メールアドレス<input id="ce-email" type="email" value="${esc(c.email || '')}"></label>
+    <label class="f full" for="ce-email">メールアドレス<input id="ce-email" type="text" inputmode="email" value="${esc(c.email || '')}"><span class="tiny sub">請求書を複数の宛先に送るときは「,」で区切って入れます（例：a@example.com, b@example.com）</span></label>
     <label class="f" for="ce-tel">電話<input id="ce-tel" value="${esc(c.tel || '')}"></label>
     <label class="f" for="ce-zip">郵便番号<input id="ce-zip" value="${esc(c.zip || '')}"></label>
     <label class="f full" for="ce-addr">住所（郵送する場合）<input id="ce-addr" value="${esc(c.addr || '')}"></label>
     <label class="full row small" style="gap:6px"><input type="checkbox" id="ce-shop" ${c.shop !== false ? 'checked' : ''} style="width:auto">お客さんの注文画面の「お店を選ぶ」に出す</label>
     <div class="full row">${isNew ? '' : '<button class="btn line" id="ce-del" style="color:var(--bad)">削除</button>'}<span class="grow"></span><button class="btn" id="ce-ok">保存する</button></div></div>`, () => {
     $('#ce-ok').onclick = async () => {
-      const name = $('#ce-name').value.trim(), email = $('#ce-email').value.trim();
+      const name = $('#ce-name').value.trim(), email = joinMails($('#ce-email').value);
       if (!name) { toast('店名を入れてください'); return; }
-      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('メールアドレスの形を確認してください'); return; }
+      if (email && !mailsOk(email)) { toast('メールアドレスの形を確認してください（複数のときは「,」で区切ります）'); return; }
       await save('customers', { ...c, name, person: $('#ce-person').value.trim(), email, tel: $('#ce-tel').value.trim(), zip: $('#ce-zip').value.trim(), addr: $('#ce-addr').value.trim(), shop: $('#ce-shop').checked }); closeModal(); render(); toast('保存しました');
     };
     if ($('#ce-del')) $('#ce-del').onclick = () => {
