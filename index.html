@@ -476,11 +476,11 @@ function confirmBox(msg, okLabel, fn) {
 // 送信前に必ず内容を見せる（宛先・件名・本文は直せる）
 function mailPreview(opt) {
   // opt: {title, to, subject, body, attach?, after(to), afterSent(to), onSkip(), extra(), require(), before()}
-  const noTo = !opt.to; const sendId = opt.sendId || uid('s'); // 同じ送信IDは、サーバーの送信記録（_maillog）で1回しか送られない
+  const noTo = !opt.to; const sendId = opt.sendId || uid('s'); let partial = false; // 一部の宛先だけ送れた → 押し直しは送れていない分だけ（事前チェックは1回目で済んでいる） // 同じ送信IDは、サーバーの送信記録（_maillog）で1回しか送られない
   openModal(opt.title || 'メールの確認', `
     <div class="stack">
       ${DEMO ? '<div class="demo" style="margin:0">お試し版なので、実際にはメールは送られません。送られる内容を確認できます。</div>' : ''}
-      <label class="f" for="mp-to">宛先<input id="mp-to" type="text" inputmode="email" value="${esc(opt.to || '')}" placeholder="メールアドレスが登録されていません"><span class="tiny sub">複数に送るときは「,」で区切ります</span></label>
+      <label class="f" for="mp-to">宛先<input id="mp-to" type="text" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(opt.to || '')}" placeholder="メールアドレスが登録されていません"><span class="tiny sub">複数に送るときは「,」で区切ります</span></label>
       <label class="f" for="mp-sub">件名<input id="mp-sub" value="${esc(opt.subject)}"></label>
       <label class="f" for="mp-body">本文<textarea id="mp-body" style="min-height:280px">${esc(opt.body)}</textarea></label>
       ${opt.attach ? `<div class="small">📎 添付：${esc(opt.attach)}</div>` : ''}
@@ -497,11 +497,13 @@ function mailPreview(opt) {
       if (!mailsOk(to)) { toast('宛先のメールアドレスを確認してください（複数のときは「,」で区切ります）'); $('#mp-to').focus(); return; }
       $('#mp-send').disabled = true; $('#mp-send').textContent = '送信中…';
       try {
-        if (opt.before) await opt.before();
+        if (opt.before && !partial) await opt.before();
         await sendMail({ to, subject: $('#mp-sub').value, body: $('#mp-body').value, ...(opt.extra ? opt.extra() : {}) }, opt.after ? opt.after(to) : null, { sendId, require: opt.require ? opt.require() : null });
       } catch (e) {
         if (/すでに送っていました|メールなしで承り済み」にしていました/.test(e.message)) { closeModal(); render(); toast(e.message); return; }
-        const known = /CONFLICT|ほかの人|宛先|確認がそろって|内容が変わ|送信中|送信済み|送れていない分/.test(e.message);
+        const b0 = $('#mp-send'); if (/送れていない分/.test(e.message)) { partial = true; toast(e.message); if (b0) { b0.disabled = false; b0.textContent = 'この内容で送信する'; } return; }
+        const known = /CONFLICT|ほかの人|宛先|確認がそろって|内容が変わ|送信中|送信済み/.test(e.message);
+        if (!known && splitMails(to).length > 1) partial = true; // 1通目が届いたかわからない → 押し直しで2通目以降も送る（届いていた分はサーバーが二重に送らない）
         toast(known ? '送信しませんでした：' + e.message : '送れたかどうか確認できませんでした。この画面のまま、もう一度「この内容で送信する」を押してください（送れていた場合は送り直しません）');
         const b = $('#mp-send'); if (b) { b.disabled = false; b.textContent = 'この内容で送信する'; } return;
       }
@@ -1770,7 +1772,7 @@ function editCustomer(c) {
   openModal(isNew ? '取引先を追加' : '取引先を編集', `<div class="grid2">
     <label class="f" for="ce-name">店名<input id="ce-name" value="${esc(c.name)}"></label>
     <label class="f" for="ce-person">ご担当（請求書に「○○ 様」と入ります）<input id="ce-person" value="${esc(c.person || '')}"></label>
-    <label class="f full" for="ce-email">メールアドレス<input id="ce-email" type="text" inputmode="email" value="${esc(c.email || '')}"><span class="tiny sub">請求書を複数の宛先に送るときは「,」で区切って入れます（例：a@example.com, b@example.com）</span></label>
+    <label class="f full" for="ce-email">メールアドレス<input id="ce-email" type="text" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(c.email || '')}"><span class="tiny sub">請求書を複数の宛先に送るときは「,」で区切って入れます（例：a@example.com, b@example.com）</span></label>
     <label class="f" for="ce-tel">電話<input id="ce-tel" value="${esc(c.tel || '')}"></label>
     <label class="f" for="ce-zip">郵便番号<input id="ce-zip" value="${esc(c.zip || '')}"></label>
     <label class="f full" for="ce-addr">住所（郵送する場合）<input id="ce-addr" value="${esc(c.addr || '')}"></label>
