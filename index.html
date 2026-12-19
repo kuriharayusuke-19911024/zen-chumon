@@ -1441,9 +1441,9 @@ function bcposCustomers(rows) {
     shop: !(String(g(r, '性別')).trim() !== '' && String(g(r, '性別')).trim() !== '0') && !String(g(r, '誕生日')).trim() }; }).filter(c => c.posCode && c.name); // 個人のお客様（性別・誕生日の登録あり）は、お客さんの注文画面の一覧に出さない
 }
 // 顧客データ（取引先）を取り込む：顧客コードで照らし合わせ、新しいお店は追加・同じお店は空いている欄だけ埋める
-function bcposCustomerPlan(rows) {
+function bcposCustomerPlan(rows, onlyCodes) { // onlyCodes：売掛CSVから開いたときは、そのCSVに出てくるお客様だけを登録する（名簿の全員は入れない）
   const c0 = v => String(v ?? ''); const keys = ['posCode', 'tel', 'zip', 'addr', 'email', 'kana'];
-  const list = bcposCustomers(rows);
+  const list = bcposCustomers(rows).filter(c => !onlyCodes || onlyCodes.has(pk(c.posCode)));
   const plan = list.map(c => { const cur = DB.customers.find(x => x.posCode && pk(x.posCode) === pk(c.posCode)) || DB.customers.find(x => !x.posCode && x.name === c.name); return { c, cur }; });
   const add = plan.filter(x => !x.cur), upd = plan.filter(x => x.cur && (keys.some(k => c0(x.cur[k]) === '' && x.c[k]) || (x.cur.shop === undefined && !x.c.shop)));
   const items = add.map(x => ({ id: uid('c'), person: '', ...x.c })).concat(upd.map(x => { const n = { ...x.cur }; keys.forEach(k => { if (c0(n[k]) === '' && x.c[k]) n[k] = x.c[k]; }); if (n.shop === undefined) n.shop = x.c.shop; return n; }));
@@ -1472,7 +1472,9 @@ function bcposSalesView(rows, mount) {
   const draw = () => {
     const r = bcposDeliveries(rows, taxMap);
     const custOf = code => DB.customers.find(c => c.posCode && pk(c.posCode) === pk(code));
-    const known = r.slips.filter(x => custOf(x.posCode)), unknown = [...new Set(r.slips.filter(x => !custOf(x.posCode)).map(x => x.posCode))];
+    const allKnown = r.slips.filter(x => custOf(x.posCode)), unknown = [...new Set(r.slips.filter(x => !custOf(x.posCode)).map(x => x.posCode))];
+    const indiv = allKnown.filter(x => custOf(x.posCode).shop === false); // 個人のお客様（取引先で「お店」でない人）の伝票は、請求書がいらないので取り込まない
+    const known = mount._inclIndiv ? allKnown : allKnown.filter(x => !indiv.includes(x));
     const exOf = x => { const c = custOf(x.posCode); return DB.deliveries.find(d => d.customerId === c.id && d.date === x.date && d.receiptNo === x.receiptNo); };
     const sameLines = (a, b) => JSON.stringify(a.map(l => [l.name, l.price, l.qty, l.tax])) === JSON.stringify(b.map(l => [l.name, l.price, l.qty, l.tax]));
     const dup = known.filter(x => exOf(x));
@@ -1482,6 +1484,7 @@ function bcposSalesView(rows, mount) {
     const inCsv = new Set(r.sample.map(l => (custOf(l.cust) || {}).id).filter(Boolean)); // CSVに出てくるお客様の分だけを見る（一部のお客様だけ書き出したCSVでも、ほかのお客様の伝票は消さない）
     const gone = DB.deliveries.filter(d => d.pos && inCsv.has(d.customerId) && d.date >= from && d.date <= to && !r.slips.some(x => { const c = custOf(x.posCode); return c && c.id === d.customerId && x.date === d.date && x.receiptNo === d.receiptNo; }));
     mount._fix = { changed: changed.map(x => ({ x, d: exOf(x) })), gone, newN: known.length - dup.length };
+    const indivNames = [...new Set(indiv.map(x => custOf(x.posCode).name))];
     const deptName = { '100': '国産ワイン', '120': 'ワイン', '140': '酒精強化', '150': 'ビール', '170': '日本酒', '180': 'リキュール', '400': 'チーズ', '409': 'チーズ', '826': 'コーヒー', '980': '雑貨', '981': '送料', '983': '食品・ノンアル' };
     const ex = d => (r.sample.find(l => l.code.startsWith(d)) || {}).name || '';
     mount.innerHTML = `<div class="card stack">
@@ -1489,6 +1492,7 @@ function bcposSalesView(rows, mount) {
       ${mount._custMsg ? `<div class="small" style="background:var(--okSoft);color:var(--ok);border-radius:8px;padding:8px 11px;font-weight:700">${esc(mount._custMsg)}</div>` : ''}
       <div class="small">${r.slips.length}枚の伝票（${r.slips.length ? jd(r.slips[0].date) + '〜' + jd(r.slips[r.slips.length - 1].date) : ''}）${r.cancelled ? `・取消で打ち消した行 ${r.cancelled}行` : ''}</div>
       ${unknown.length ? `<div class="small" style="background:var(--warnSoft);color:var(--warn);border-radius:8px;padding:8px 11px">⚠ 取引先に登録されていないお客様の伝票が ${r.slips.filter(x => !custOf(x.posCode)).length}枚あります（顧客コード：${unknown.map(esc).join('、')}）。<br>先に、レジの<b>顧客データ</b>（飲食店様のリスト）を取り込んでください。<br><button class="btn sm" id="bc-custbtn" style="margin-top:6px">顧客データのファイルを選ぶ</button><input type="file" id="bc-custf" accept=".txt,.csv,text/plain,text/csv" hidden></div>` : ''}
+      ${indiv.length ? `<div class="small" style="background:var(--muted);border-radius:8px;padding:8px 11px">個人のお客様の伝票 ${indiv.length}枚（${indivNames.length}名）は、請求書がいらないので取り込みません。<label class="row" style="gap:6px;margin-top:6px"><input type="checkbox" id="bc-indiv" style="width:auto" ${mount._inclIndiv ? 'checked' : ''}>個人のお客様の伝票も取り込む（請求書を出す場合だけ）</label></div>` : ''}
       ${dup.length - changed.length ? `<div class="small sub">取り込み済みの伝票 ${dup.length - changed.length}枚は飛ばします。${edited.length ? `（うち${edited.length}枚はアプリで手直しした伝票なので、手直しした内容のままにします）` : ''}</div>` : ''}
       ${changed.length || gone.length ? `<div class="small" style="background:var(--warnSoft);color:var(--warn);border-radius:8px;padding:8px 11px">⚠ 前に取り込んだときと内容が違う伝票があります（レジで取り消し・打ち直しをした場合など）。<br>
         ${changed.map(x => `・${jd(x.date)} 伝票${esc(x.receiptNo)}（${esc(custOf(x.posCode).name)}）：内容が違います`).join('<br>')}${changed.length && gone.length ? '<br>' : ''}
@@ -1497,12 +1501,14 @@ function bcposSalesView(rows, mount) {
       <div class="grid3">${r.depts.map(d => `<label class="f" for="bt-${d}"><span>${d} ${esc(deptName[d] || '')} <span class="tiny sub">例：${esc(ex(d).slice(0, 18))}</span></span><select id="bt-${d}" data-bt="${d}"><option value="10" ${bcposTax(d, taxMap) === 10 ? 'selected' : ''}>10%</option><option value="8" ${bcposTax(d, taxMap) === 8 ? 'selected' : ''}>8%（軽減）</option></select></label>`).join('')}</div>
       <div class="tbl" style="max-height:260px;overflow:auto"><table class="list">${known.filter(x => !dup.includes(x)).map(x => { const t = taxCalc([x.lines], 'delivery'); return `<tr><td>${jd(x.date)}</td><td class="tiny sub">伝票${esc(x.receiptNo)}</td><td>${esc(custOf(x.posCode).name)}</td><td class="r">${x.lines.length}品目</td><td class="r num"><b>${yen(t.total)}</b></td></tr>`; }).join('')}</table></div>
       <div class="row" style="justify-content:flex-end"><button class="btn" id="bc-go" ${known.length - dup.length + changed.length + gone.length ? '' : 'disabled'}>${known.length - dup.length ? `${known.length - dup.length}枚を取り込む` : changed.length + gone.length ? 'チェックした内容で直す' : unknown.length && !known.length ? '先に顧客データを取り込んでください' : '新しい伝票はありません'}</button></div></div>`;
+    if ($('#bc-indiv')) $('#bc-indiv').onchange = ev => { mount._inclIndiv = ev.target.checked; draw(); };
     if ($('#bc-custbtn')) { $('#bc-custbtn').onclick = () => $('#bc-custf').click();
       $('#bc-custf').onchange = ev => { const f = ev.target.files[0]; if (!f) return; readTextFile(f, async t => { const cr = parseTable(t);
         if (cr.length < 2 || !isBcposCustomers(cr[0])) { ev.target.value = ''; notRecognized('ビジコムの顧客データ', t); return; }
         $('#bc-custbtn').disabled = true; $('#bc-custbtn').textContent = '取り込み中…';
-        try { const pl = bcposCustomerPlan(cr); if (!pl.list.length) { notRecognized('ビジコムの顧客データ', t); draw(); return; }
-          const res = await saveMany('customers', pl.items); mount._custMsg = `✓ 顧客データを読みました（${pl.list.length}件）。新しく${pl.add.length}件を登録${pl.list.length - pl.add.length ? `・${pl.list.length - pl.add.length}件は登録済み` : ''}${res.ng.length ? `（${res.ng.length}件は登録できませんでした）` : ''}。続けて下の「取り込む」を押してください。`; toast(`お客様を${res.ok.length}件登録しました`); draw(); setTimeout(() => { const g = $('#bc-go'); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); }
+        try { const need = new Set(unknown.map(pk)); const pl = bcposCustomerPlan(cr, need); if (!bcposCustomers(cr).length) { notRecognized('ビジコムの顧客データ', t); draw(); return; }
+          if (!pl.items.length) { mount._custMsg = `顧客データを読みましたが、登録されていない顧客コード（${unknown.join('、')}）が名簿にありませんでした。最新の顧客データを書き出してください。`; draw(); return; }
+          const res = await saveMany('customers', pl.items); mount._custMsg = `✓ 顧客データから、この売掛データに出てくるお客様 ${pl.add.length}件を登録しました${pl.add.filter(x => !x.c.shop).length ? `（うち個人のお客様 ${pl.add.filter(x => !x.c.shop).length}名）` : ''}${res.ng.length ? `（${res.ng.length}件は登録できませんでした）` : ''}。続けて下の「取り込む」を押してください。`; toast(`お客様を${res.ok.length}件登録しました`); draw(); setTimeout(() => { const g = $('#bc-go'); if (g) g.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 50); }
         catch (e) { toast('取り込めませんでした：' + e.message); draw(); } }); }; }
     mount.querySelectorAll('[data-bt]').forEach(el => el.onchange = () => { const d = el.dataset.bt; taxMap = { ...taxMap }; Object.keys(taxMap).filter(k => k.startsWith(d) || d.startsWith(k)).forEach(k => delete taxMap[k]); if (+el.value === 8) taxMap[d] = 8; draw(); });
     $('#bc-go').onclick = async () => { $('#bc-go').disabled = true;
@@ -1513,7 +1519,7 @@ function bcposSalesView(rows, mount) {
       if (!fx.changed.length && !fx.gone.length && !(mount._fix && mount._fix.newN)) { if ($('#bc-fix')) { toast('直す場合は「この内容に合わせてアプリの伝票も直す・消す」にチェックを入れてください'); $('#bc-go').disabled = false; return; } } const touchSent = [...fx.changed.map(y => y.d), ...fx.gone].filter(sentOf);
       if (touchSent.length && !$('#bc-go').dataset.sure) { $('#bc-go').dataset.sure = '1'; $('#bc-go').disabled = false; $('#bc-go').textContent = 'それでも直す';
         toast(`もう送った請求書に入っている伝票（${touchSent.map(d => `${jd(d.date)} 伝票${d.receiptNo}`).join('、')}）が変わります。直すと「送信後に変更あり」と出ます。よければもう一度押してください`); return; }
-      bcposDeliveries(rows, taxMap).slips.forEach(x => { const c = DB.customers.find(c => c.posCode && pk(c.posCode) === pk(x.posCode)); if (!c) return;
+      bcposDeliveries(rows, taxMap).slips.forEach(x => { const c = DB.customers.find(c => c.posCode && pk(c.posCode) === pk(x.posCode)); if (!c || (c.shop === false && !mount._inclIndiv)) return;
         const ls = x.lines.map(({ code, ...l }) => l); const ex = DB.deliveries.find(d => d.customerId === c.id && d.date === x.date && d.receiptNo === x.receiptNo);
         if (ex) { if (fx.changed.some(y => y.d.id === ex.id)) { items.push({ ...ex, lines: ls, pos: true }); fixed++; } else skip++; return; }
         nNew++; items.push({ id: 'r_' + fpHash([c.id, x.date, x.receiptNo]), customerId: c.id, date: x.date, source: 'csv', pos: true, receiptNo: x.receiptNo, receiptTotal: '', lines: ls }); });
